@@ -1,0 +1,61 @@
+{
+  "categories": {
+    "Koppen climate classification": [
+      "Aw",
+      "Cfa",
+      "Cwa"
+    ],
+    "Season": [
+      "Autumn",
+      "Spring",
+      "Summer",
+      "Winter"
+    ],
+    "Cooling startegy_building level": [
+      "Air Conditioned",
+      "Mixed Mode",
+      "Naturally Ventilated"
+    ]
+  },
+  "bounds": {
+    "Aw||Air Conditioned": [
+      24.0,
+      31.6,
+      852
+    ],
+    "Aw||Mixed Mode": [
+      23.9,
+      29.5,
+      2654
+    ],
+    "Aw||Naturally Ventilated": [
+      27.3,
+      35.4,
+      279
+    ],
+    "Cfa||Mixed Mode": [
+      17.2,
+      31.00999999999999,
+      1299
+    ],
+    "Cfa||Naturally Ventilated": [
+      19.7,
+      32.0,
+      1013
+    ],
+    "Cwa||Air Conditioned": [
+      22.8,
+      25.2,
+      626
+    ],
+    "Cwa||Mixed Mode": [
+      17.2,
+      36.6,
+      758
+    ]
+  },
+  "global_temp_bounds": [
+    19.6,
+    32.3
+  ]
+}

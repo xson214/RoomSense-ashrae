@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RoomOccupancyWindow",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "room_id", "camera_id", "window",
+               "occupancy", "people", "summary", "quality", "models"],
+  "properties": {
+    "schema_version": {"type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$"},
+    "generated_at": {"$ref": "#/$defs/datetime"},
+    "room_id": {"type": "string", "minLength": 1},
+    "camera_id": {"type": "string", "minLength": 1},
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "duration_s", "frames_processed", "fps_processed"],
+      "properties": {
+        "start": {"$ref": "#/$defs/datetime"},
+        "end": {"$ref": "#/$defs/datetime"},
+        "duration_s": {"type": "number", "exclusiveMinimum": 0},
+        "frames_processed": {"type": "integer", "minimum": 0},
+        "fps_processed": {"type": "number", "minimum": 0}
+      }
+    },
+    "occupancy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["peak_count", "peak_time", "peak_hold_s", "snapshot_time",
+                   "mean_count", "min_count", "method", "params"],
+      "properties": {
+        "peak_count": {"type": "integer", "minimum": 0},
+        "peak_time": {"anyOf": [{"$ref": "#/$defs/datetime"}, {"type": "null"}]},
+        "peak_hold_s": {"type": "number", "minimum": 0},
+        "snapshot_time": {"anyOf": [{"$ref": "#/$defs/datetime"}, {"type": "null"}]},
+        "mean_count": {"type": "number", "minimum": 0},
+        "min_count": {"type": "integer", "minimum": 0},
+        "method": {"const": "max_stable_count"},
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["median_window_s", "min_hold_s", "min_track_age_s", "max_gap_s"],
+          "properties": {
+            "median_window_s": {"type": "number", "minimum": 0},
+            "min_hold_s": {"type": "number", "minimum": 0},
+            "min_track_age_s": {"type": "number", "minimum": 0},
+            "max_gap_s": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
+    "people": {"type": "array", "items": {"$ref": "#/$defs/person"}},
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pose", "upper", "lower", "footwear"],
+      "properties": {
+        "pose": {"$ref": "#/$defs/counts"},
+        "upper": {"$ref": "#/$defs/counts"},
+        "lower": {"$ref": "#/$defs/counts"},
+        "footwear": {"$ref": "#/$defs/counts"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "warnings"],
+      "properties": {
+        "status": {"enum": ["ok", "degraded", "error"]},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "frames_dropped_ratio": {"$ref": "#/$defs/prob"}
+      }
+    },
+    "models": {"type": "object", "additionalProperties": {"type": "string"}}
+  },
+  "$defs": {
+    "datetime": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "prob": {"type": "number", "minimum": 0, "maximum": 1},
+    "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+    "attribute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "confidence"],
+      "properties": {"label": {"type": "string"}, "confidence": {}},
+      "if": {"properties": {"label": {"const": "not_visible"}}},
+      "then": {"properties": {"confidence": {"type": "null"}}},
+      "else": {"properties": {"confidence": {"$ref": "#/$defs/prob"}}}
+    },
+    "person": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["person_id", "bbox_xyxy", "detection_confidence", "pose", "clothing"],
+      "properties": {
+        "person_id": {"type": "integer", "minimum": 0},
+        "bbox_xyxy": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 4, "maxItems": 4},
+        "detection_confidence": {"$ref": "#/$defs/prob"},
+        "pose": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "confidence", "distribution"],
+          "properties": {
+            "label": {"enum": ["lying", "sitting", "standing", "walking", "unknown"]},
+            "confidence": {"$ref": "#/$defs/prob"},
+            "distribution": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["lying", "sitting", "standing", "walking", "unknown"],
+              "properties": {
+                "lying": {"$ref": "#/$defs/prob"},
+                "sitting": {"$ref": "#/$defs/prob"},
+                "standing": {"$ref": "#/$defs/prob"},
+                "walking": {"$ref": "#/$defs/prob"},
+                "unknown": {"$ref": "#/$defs/prob"}
+              }
+            }
+          }
+        },
+        "clothing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["upper", "lower", "footwear"],
+          "properties": {
+            "upper": {"allOf": [{"$ref": "#/$defs/attribute"},
+              {"properties": {"label": {"enum": ["short_sleeve", "long_sleeve", "sleeveless", "unknown", "not_visible"]}}}]},
+            "lower": {"allOf": [{"$ref": "#/$defs/attribute"},
+              {"properties": {"label": {"enum": ["long_pants", "shorts", "skirt_dress", "unknown", "not_visible"]}}}]},
+            "footwear": {"allOf": [{"$ref": "#/$defs/attribute"},
+              {"properties": {"label": {"enum": ["shoes", "sandals_slippers", "barefoot_socks", "unknown", "not_visible"]}}}]}
+          }
+        }
+      }
+    }
+  }
+}

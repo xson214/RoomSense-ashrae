@@ -1,0 +1,12 @@
+av==18.1.0
+numpy==2.5.3
+opencv-python==4.14.0.94
+torch==2.6.0
+torchvision==0.21.0
+ultralytics==8.4.157
+lap==0.5.13
+transformers==5.4.0
+jsonschema==4.26.0
+PyYAML==6.0.2
+pydantic==2.13.4
+scipy==1.17.0

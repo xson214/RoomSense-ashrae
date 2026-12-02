@@ -1,0 +1,48 @@
+room_id: room_01
+camera_id: cam_01
+process_fps: 5
+window_s: 300
+pose_weights: models/yolo26m-pose.pt
+attribute_weights: models/fashion-clip
+garment_parser_weights: models/clothes-segformer
+tracker: configs/bytetrack.yaml
+imgsz: 1600
+# Keep weak boxes available for matching existing tracks. The tracker has a higher threshold for new IDs.
+conf: 0.1
+pose_nms_iou: 0.54
+# Pixel coordinates in the decoded image. Empty means the full frame.
+roi_polygon: []
+exclusion_zones: []
+count:
+  min_track_age_s: 1
+  max_lost_s: 1
+  min_keypoints: 4
+  kpt_conf: 0.5
+  handover_iou: 0.7
+peak:
+  median_window_s: 1
+  min_hold_s: 2
+  max_gap_s: 1
+pose:
+  visual_weights: models/siglip2-posture
+  weak_lying_ar: 1.4
+  lying_angle: 55
+  lying_ar: 1.3
+  tilted_angle: 40
+  sitting_knee: 130
+  sitting_thigh: 0.45
+  speed_threshold: 0.5
+  speed_window_s: 1
+  walking_hold_s: 0.5
+  smooth_s: 1.5
+  change_s: 0.6
+attributes:
+  every_s: 1
+  min_conf: 0.5
+  margin: 0.15
+  foot_scale: 0.6
+  min_crop_px: {upper: 48, lower: 48, footwear: 28}
+quality:
+  dark_luma: 16
+  dark_fraction: 0.5
+  dropped_fraction: 0.1

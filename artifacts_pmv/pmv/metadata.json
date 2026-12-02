@@ -1,0 +1,79 @@
+{
+  "categories": {
+    "Koppen climate classification": [
+      "Aw",
+      "Cfa",
+      "Cwa"
+    ],
+    "Season": [
+      "Autumn",
+      "Spring",
+      "Summer",
+      "Winter"
+    ],
+    "Cooling startegy_building level": [
+      "Air Conditioned",
+      "Mixed Mode",
+      "Naturally Ventilated"
+    ]
+  },
+  "climate_building_support": {
+    "Aw||Air Conditioned": [
+      24.0,
+      31.6,
+      852
+    ],
+    "Aw||Mixed Mode": [
+      23.9,
+      29.5,
+      2654
+    ],
+    "Aw||Naturally Ventilated": [
+      27.3,
+      35.4,
+      279
+    ],
+    "Cfa||Mixed Mode": [
+      17.6,
+      31.1,
+      1266
+    ],
+    "Cfa||Naturally Ventilated": [
+      19.7,
+      32.0,
+      1013
+    ],
+    "Cwa||Air Conditioned": [
+      22.8,
+      25.2,
+      626
+    ],
+    "Cwa||Mixed Mode": [
+      17.265,
+      36.5,
+      754
+    ]
+  },
+  "numeric_support": {
+    "Relative humidity (%)": [
+      29.3,
+      81.8
+    ],
+    "Clo": [
+      0.12,
+      1.788
+    ],
+    "Met": [
+      0.8,
+      2.0
+    ],
+    "Air velocity (m/s)": [
+      0.0,
+      1.42
+    ]
+  },
+  "air_temp_range_limit_c": [
+    18,
+    32
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "eligible_rows": 8951,
+  "train_rows": 7481,
+  "val_rows": 276,
+  "test_rows": 1194,
+  "split": "city",
+  "test_cities": [
+    "Bangalore",
+    "Changsha"
+  ],
+  "best_epoch": 2,
+  "test_pmv_mae": 0.11916504834390167,
+  "test_pmv_rmse": 0.1713611909915177,
+  "test_mean_baseline_mae": 0.46240005810656143,
+  "note": "PMV surrogate estimates thermal conditions, not AC thermostat setpoint."
+}

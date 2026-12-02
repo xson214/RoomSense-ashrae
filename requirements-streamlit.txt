@@ -1,0 +1,6 @@
+# Install after the RoomSense video dependencies in requirements.txt.
+streamlit==1.57.0
+joblib==1.5.3
+pandas==3.0.1
+# The PMV and MPC preprocessors were serialized with this version.
+scikit-learn==1.7.2
