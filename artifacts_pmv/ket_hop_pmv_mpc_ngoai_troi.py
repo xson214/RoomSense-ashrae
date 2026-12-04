@@ -73,6 +73,8 @@ MPC_COLS = [
     'delta_temp_30m', 'occupancy_now',
     'outdoor_temp_now', 'outdoor_humid_now', 'hour_sin', 'hour_cos'
 ]
+MPC_HORIZON_MINUTES = 30
+MPC_SETPOINT_RANGE_C = (18, 28)
 
 
 def read_number(prompt, default, low, high):
@@ -222,7 +224,7 @@ def get_mpc_setpoint(mpc_data, cfg, target):
     # Giu heuristic cua predict_mpc_30m.py: khi muon lam lanh tren 0.5C,
     # khong de muc cai cao hon muc tieu; day khong phai chung minh vat ly.
     adjusted = min(predicted, float(target)) if delta < -0.5 else predicted
-    setpoint = int(np.clip(np.rint(adjusted), 18, 28))
+    setpoint = int(np.clip(np.rint(adjusted), *MPC_SETPOINT_RANGE_C))
     outliers = [
         {'feature': name, 'standard_deviations': round(float(abs(z)), 2)}
         for name, z in zip(MPC_COLS, np.asarray(norm).reshape(-1))
@@ -235,6 +237,14 @@ def get_mpc_setpoint(mpc_data, cfg, target):
         'outside_training_distribution': bool(outliers),
         'out_of_distribution_features': outliers,
     }
+
+
+def mpc_status(pmv_info, mpc_info):
+    if mpc_info['outside_training_distribution']:
+        return 'experimental_outside_training_distribution'
+    if pmv_info['at_search_boundary'] or not pmv_info['neutral_target_found']:
+        return 'experimental_pmv_target_limited'
+    return 'experimental_unvalidated'
 
 
 def run(cfg, pmv_dir, mpc_model, mpc_scaler):
@@ -253,20 +263,13 @@ def run(cfg, pmv_dir, mpc_model, mpc_scaler):
 
     pmv_info = get_pmv_target(load_pmv(pmv_dir), cfg)
     mpc_info = get_mpc_setpoint(load_mpc(mpc_model, mpc_scaler), cfg, pmv_info['target_room_temperature_c'])
-    if mpc_info['outside_training_distribution']:
-        status = 'experimental_outside_training_distribution'
-    elif pmv_info['at_search_boundary'] or not pmv_info['neutral_target_found']:
-        status = 'experimental_pmv_target_limited'
-    else:
-        status = 'experimental_unvalidated'
-
     return {
         'target_room_temperature_c': pmv_info['target_room_temperature_c'],
         'predicted_pmv': pmv_info['predicted_pmv'],
         'experimental_ac_setpoint_c': mpc_info['experimental_ac_setpoint_c'],
-        'forecast_horizon_minutes': 30,
-        'allowed_setpoint_range_c': [18, 28],
-        'status': status,
+        'forecast_horizon_minutes': MPC_HORIZON_MINUTES,
+        'allowed_setpoint_range_c': list(MPC_SETPOINT_RANGE_C),
+        'status': mpc_status(pmv_info, mpc_info),
         'automatic_ir_control_allowed': False,
         'notice': (
             'MPC tra ve mot muc cai thu nghiem, chua duoc kiem chung se dua phong '

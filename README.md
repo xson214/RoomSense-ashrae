@@ -48,7 +48,7 @@ Met tham chiếu lần lượt là 0,8 khi nằm nghỉ, 1,0 khi ngồi yên, 1,
 
 PMV dùng thêm khí hậu, mùa, kiểu làm mát, độ ẩm trong phòng và tốc độ gió. Giao diện nạp sẵn ví dụ Aw, Summer, Air Conditioned, 60% RH và 0,15 m/s. Mạng PMV quét các mức nhiệt cách nhau 0,5°C trong phạm vi dữ liệu hỗ trợ và chọn mức có PMV gần 0 nhất. **Nhiệt độ phòng mục tiêu** là kết quả chính. Sau khi phân tích video một lần, chỉnh các thông số PMV để tính lại ngay.
 
-Mục **Thử thêm mức cài điều hòa bằng MPC** dùng mục tiêu PMV cùng nhiệt độ phòng hiện tại, thời tiết ngoài trời, giờ đo và mã hiện diện 0–3. Mã hiện diện cần chọn theo quy ước log huấn luyện. Số người trong video vẫn được hiển thị để tham chiếu. Đây là mức cài thử nghiệm cho mốc 30 phút. [README của bộ PMV + MPC](artifacts_pmv/README_PMV_MPC.md)
+**Mức cài điều hòa (MPC)** hiện cạnh nhiệt độ phòng mục tiêu. Trong mục **Mức cài điều hòa thử nghiệm**, nhập nhiệt độ phòng hiện tại, nhiệt độ và độ ẩm ngoài trời, rồi chọn mã hiện diện 0–3 theo log huấn luyện. MPC dùng lại độ ẩm phòng và nhiệt độ mục tiêu từ PMV. Có thể để trống giờ đo để dùng giờ Việt Nam hiện tại, hoặc bấm **Dùng thông số MPC mẫu** để thử với bộ số đo có sẵn. Khi đủ dữ liệu, ứng dụng hiển thị mức cài và ghi đầu vào, trạng thái, cảnh báo ngoại suy nếu có trong phần `mpc` của JSON tải xuống. Mức cài phục vụ thử nghiệm ở mốc 30 phút. [README của bộ PMV + MPC](artifacts_pmv/README_PMV_MPC.md)
 
 ## Cài lại
 

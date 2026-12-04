@@ -18,6 +18,8 @@ from roomsense.thermal import aggregate_profiles, estimate_people
 ROOT = Path(__file__).resolve().parent
 ARTIFACTS = ROOT / "artifacts_pmv"
 PMV_DIR = ARTIFACTS / "pmv"
+MPC_WEIGHTS = ARTIFACTS / "ac_mpc30m_full.pt"
+MPC_SCALER = ARTIFACTS / "scaler_mpc30m_full.pkl"
 VIDEO_TYPES = ("mp4", "mov", "mkv", "avi", "webm")
 POSE_NAMES = {
     "sitting": "Ngồi", "standing": "Đứng", "walking": "Đi bộ", "lying": "Nằm", "unknown": "Chưa rõ",
@@ -29,6 +31,17 @@ GARMENT_NAMES = {
     "unknown": "Chưa rõ", "not_visible": "Bị che hoặc quá nhỏ",
 }
 GROUP_NAMES = {"met": "Met", "upper": "Áo", "lower": "Quần/váy", "footwear": "Giày/dép"}
+MPC_FEATURE_NAMES = {
+    "room_temp_now": "Nhiệt độ phòng hiện tại",
+    "room_humid_now": "Độ ẩm trong phòng",
+    "desired_temp_30m": "Nhiệt độ phòng mục tiêu",
+    "delta_temp_30m": "Chênh lệch giữa mục tiêu và nhiệt độ hiện tại",
+    "occupancy_now": "Mã hiện diện",
+    "outdoor_temp_now": "Nhiệt độ ngoài trời",
+    "outdoor_humid_now": "Độ ẩm ngoài trời",
+    "hour_sin": "Giờ đo (sin)",
+    "hour_cos": "Giờ đo (cos)",
+}
 
 
 @st.cache_resource
@@ -43,7 +56,7 @@ def pmv_model():
 
 @st.cache_resource
 def mpc_model():
-    return thermal_model.load_mpc(ARTIFACTS / "ac_mpc30m_full.pt", ARTIFACTS / "scaler_mpc30m_full.pkl")
+    return thermal_model.load_mpc(MPC_WEIGHTS, MPC_SCALER)
 
 
 def analyze_video(sample, uploaded):
@@ -99,7 +112,7 @@ def video_input():
     source_key = str(sample) if sample else uploaded.file_id if uploaded else None
     if st.button("Phân tích video", type="primary", disabled=source_key is None, width="stretch"):
         st.session_state.pop("video_result", None)
-        with st.spinner("Đang nhận diện người, tư thế và trang phục. Video dài có thể mất vài phút.", show_time=True):
+        with st.spinner("Đang phân tích video…"):
             try:
                 run = analyze_video(sample, uploaded)
             except (OSError, RuntimeError, ValueError) as exc:
@@ -138,61 +151,110 @@ def pmv_inputs(meta, estimates):
     }, override
 
 
-def show_mpc(target, pmv_config):
-    with st.expander("Thử thêm mức cài điều hòa bằng MPC"):
-        if not st.checkbox("Bật MPC 30 phút"):
+def use_mpc_example():
+    st.session_state.update(mpc_room_temp=30.0, mpc_outdoor_temp=35.0, mpc_outdoor_humid=70.0,
+                            mpc_occupancy=2, mpc_time=time(15, 0))
+
+
+def show_mpc(pmv, pmv_config, metric):
+    with st.container(border=True):
+        st.subheader("Mức cài điều hòa thử nghiệm")
+        st.caption(f"MPC {thermal_model.MPC_HORIZON_MINUTES} phút dùng nhiệt độ mục tiêu và độ ẩm phòng từ PMV.")
+        missing = [path.name for path in (MPC_WEIGHTS, MPC_SCALER) if not path.is_file()]
+        if missing:
+            st.warning(f"Thêm tệp {', '.join(missing)} vào artifacts_pmv để tính mức cài.")
             return None
-        st.caption("MPC cần số đo hiện tại và mã hiện diện 0–3 theo quy ước log huấn luyện.")
+
+        st.button("Dùng thông số MPC mẫu", on_click=use_mpc_example)
         left, right = st.columns(2)
-        room_temp = left.number_input("Nhiệt độ phòng hiện tại (°C)", 10.0, 45.0, 30.0, 0.5)
-        outdoor_temp = right.number_input("Nhiệt độ ngoài trời (°C)", -15.0, 55.0, 35.0, 0.5)
-        mode = left.selectbox("Mức hiện diện trong log", (0, 1, 2, 3), index=None, placeholder="Chọn mã đã biết")
-        outdoor_humid = right.number_input("Độ ẩm ngoài trời (%)", 0.0, 100.0, 70.0, 0.5)
-        hour = left.time_input("Giờ của lần đo tại Việt Nam", time(15, 0), step=60)
-        if mode is None or hour is None:
-            st.info("Chọn mã hiện diện và giờ đo của lần thử để tính mức cài.")
+        room_temp = left.number_input(
+            "Nhiệt độ phòng hiện tại (°C)", 10.0, 45.0, value=None, step=0.5, key="mpc_room_temp"
+        )
+        outdoor_temp = right.number_input(
+            "Nhiệt độ ngoài trời (°C)", -15.0, 55.0, value=None, step=0.5, key="mpc_outdoor_temp"
+        )
+        occupancy = left.selectbox(
+            "Mã hiện diện theo log", (0, 1, 2, 3), index=None, placeholder="Chọn mã 0–3",
+            key="mpc_occupancy", help="Chọn theo quy ước của log huấn luyện. Số người từ video dùng để tham chiếu.",
+        )
+        outdoor_humid = right.number_input(
+            "Độ ẩm ngoài trời (%)", 0.0, 100.0, value=None, step=0.5, key="mpc_outdoor_humid"
+        )
+        measured_time = left.time_input(
+            "Giờ đo tại Việt Nam", value=None, step=60, key="mpc_time",
+            help="Để trống để dùng giờ Việt Nam hiện tại.",
+        )
+        if pmv is None:
+            st.info("Phân tích video có người để lấy nhiệt độ mục tiêu cho MPC.")
             return None
+        if None in (room_temp, outdoor_temp, outdoor_humid, occupancy):
+            st.info("Nhập nhiệt độ phòng, nhiệt độ và độ ẩm ngoài trời, sau đó chọn mã hiện diện để tính.")
+            return None
+
+        hour = (measured_time.hour + measured_time.minute / 60
+                if measured_time is not None else thermal_model.current_hour_vietnam())
         inputs = {
-            "room_temp": room_temp, "outdoor_temp": outdoor_temp, "outdoor_humid": outdoor_humid,
-            "occupancy_level": mode, "hour": hour.hour + hour.minute / 60,
+            "room_temp": room_temp, "room_humid": pmv_config["room_humid"],
+            "outdoor_temp": outdoor_temp, "outdoor_humid": outdoor_humid,
+            "occupancy_level": occupancy, "hour": hour,
         }
         try:
-            diagnostic = thermal_model.get_mpc_setpoint(mpc_model(), {**pmv_config, **inputs}, target)
+            diagnostic = thermal_model.get_mpc_setpoint(mpc_model(), inputs, pmv["target_room_temperature_c"])
         except (OSError, ValueError, RuntimeError) as exc:
             st.error(f"Không tính được mức cài thử nghiệm. {exc}")
             return None
-        st.metric("Mức cài điều hòa thử nghiệm", f"{diagnostic['experimental_ac_setpoint_c']} °C")
-        if diagnostic["outside_training_distribution"]:
-            fields = ", ".join(x["feature"] for x in diagnostic["out_of_distribution_features"])
-            st.warning(f"Đầu vào xa dữ liệu huấn luyện ở các biến {fields}.")
-        st.caption("Chưa kiểm chứng phòng sẽ đạt nhiệt độ mục tiêu sau 30 phút.")
-        return {**diagnostic, "inputs": inputs, "forecast_horizon_minutes": 30, "automatic_ir_control_allowed": False}
+
+        metric.metric("Mức cài điều hòa (MPC)", f"{diagnostic['experimental_ac_setpoint_c']} °C")
+        status = thermal_model.mpc_status(pmv, diagnostic)
+        if status == "experimental_outside_training_distribution":
+            fields = " · ".join(
+                f"{MPC_FEATURE_NAMES[d['feature']]} ({d['standard_deviations']:.2f}σ)"
+                for d in diagnostic["out_of_distribution_features"]
+            )
+            st.warning(f"Đầu vào xa dữ liệu huấn luyện. {fields}.")
+        elif status == "experimental_pmv_target_limited":
+            st.warning("Nhiệt độ mục tiêu dùng để tính mức cài nằm ở biên lưới PMV hoặc chưa đạt vùng trung tính.")
+        minutes = round(hour * 60)
+        st.caption(
+            f"Giờ dùng để tính {minutes // 60:02d}:{minutes % 60:02d} (UTC+7) · "
+            f"Độ ẩm phòng {inputs['room_humid']:g}% · Kết quả để kiểm thử ở mốc 30 phút."
+        )
+        return {
+            **diagnostic, "inputs": inputs, "status": status,
+            "forecast_horizon_minutes": thermal_model.MPC_HORIZON_MINUTES,
+            "allowed_setpoint_range_c": list(thermal_model.MPC_SETPOINT_RANGE_C),
+            "automatic_ir_control_allowed": False,
+        }
 
 
-def show_result(run, profiles, estimates, config, override):
-    document = run["document"]
-    occupancy = document["occupancy"]
-    first, second, third = st.columns([2, 1, 1])
-    target_metric = first.empty()
-    second.metric("Số người", occupancy["peak_count"], help="Số người tại mức đông nhất được duy trì ổn định.")
-    snap = occupancy["snapshot_time"]
-    if snap:
-        offset = (datetime.fromisoformat(snap) - datetime.fromisoformat(document["window"]["start"])).total_seconds()
-        third.metric("Mốc lấy tư thế", f"{offset:.1f} s")
+def show_result(run):
+    profiles = run["profiles"] if run else []
+    estimates = aggregate_profiles(profiles) if profiles else None
+    with st.container(border=True):
+        first, second = st.columns(2)
+        target_metric, mpc_metric = first.empty(), second.empty()
+        target_metric.metric("Mục tiêu phòng (PMV)", "—")
+        mpc_metric.metric("Mức cài điều hòa (MPC)", "—")
+        if run:
+            occupancy = run["document"]["occupancy"]
+            snap = occupancy["snapshot_time"]
+            context = f"{occupancy['peak_count']} người tại mức đông ổn định"
+            if snap:
+                start = run["document"]["window"]["start"]
+                offset = (datetime.fromisoformat(snap) - datetime.fromisoformat(start)).total_seconds()
+                context += f" · Mốc lấy tư thế {offset:.1f} s"
+            st.caption(context)
 
-    report = None
-    if not profiles:
-        target_metric.metric("Nhiệt độ phòng mục tiêu", "—")
-        st.info("Chưa có người được xác nhận trong khoảng đếm. Cần video có người để tính nhiệt độ theo Met và Clo.")
-    else:
+    meta = json.loads((PMV_DIR / "metadata.json").read_text(encoding="utf-8"))
+    config, override = pmv_inputs(meta, estimates)
+    pmv = None
+    if profiles:
         try:
             pmv = thermal_model.get_pmv_target(pmv_model(), config)
         except (OSError, ValueError, RuntimeError) as exc:
-            target_metric.metric("Nhiệt độ phòng mục tiêu", "—")
             st.error(f"Không tính được nhiệt độ mục tiêu. {exc}")
         else:
-            target = pmv["target_room_temperature_c"]
-            target_metric.metric("Nhiệt độ phòng mục tiêu", f"{target:.1f} °C")
+            target_metric.metric("Mục tiêu phòng (PMV)", f"{pmv['target_room_temperature_c']:.1f} °C")
             st.caption(
                 f"PMV dự đoán {pmv['predicted_pmv']:+.3f} · {config['met']:.3f} met · {config['clo']:.3f} clo"
                 f" · {'Met/Clo nhập tay' if override else 'Met/Clo ước lượng từ video'}"
@@ -205,14 +267,12 @@ def show_result(run, profiles, estimates, config, override):
             missing = sum(bool(p["assumed"]) for p in profiles)
             if missing and not override:
                 st.info(f"{missing}/{len(profiles)} người dùng giá trị thay thế cho tư thế hoặc trang phục chưa rõ.")
-            report = {
-                "video": run["name"], "occupancy": occupancy, "room_conditions": config,
-                "met_clo_source": "manual" if override else "video_estimate",
-                "video_estimates": estimates, "pmv": pmv, "profiles": profiles,
-                "video_quality": document["quality"],
-                "mpc": show_mpc(target, config),
-            }
-
+    elif run:
+        st.info("Chưa có người được xác nhận trong khoảng đếm. Cần video có người để tính nhiệt độ theo Met và Clo.")
+    mpc = show_mpc(pmv, config, mpc_metric)
+    if run is None:
+        return None
+    document = run["document"]
     if document["quality"]["warnings"]:
         st.caption("Cảnh báo RoomSense · " + ", ".join(document["quality"]["warnings"]))
     with st.expander("Tư thế và trang phục theo từng người"):
@@ -229,7 +289,14 @@ def show_result(run, profiles, estimates, config, override):
             ], hide_index=True)
         else:
             st.caption("Chưa có người trong JSON.")
-    return report
+    if pmv is None:
+        return None
+    return {
+        "video": run["name"], "occupancy": document["occupancy"], "room_conditions": config,
+        "met_clo_source": "manual" if override else "video_estimate",
+        "video_estimates": estimates, "pmv": pmv, "profiles": profiles,
+        "video_quality": document["quality"], "mpc": mpc,
+    }
 
 
 def json_download(label, document, filename):
@@ -238,9 +305,9 @@ def json_download(label, document, filename):
 
 
 def main():
-    st.set_page_config(page_title="RoomSense · PMV", layout="wide")
+    st.set_page_config(page_title="RoomSense · PMV và MPC", layout="wide")
     st.title("Nhiệt độ phòng từ video")
-    st.markdown("**RoomSense**  ·  Nhận diện trong phòng và tính nhiệt độ mục tiêu theo PMV.")
+    st.markdown("**RoomSense**  ·  Tính nhiệt độ phòng mục tiêu và mức cài điều hòa thử nghiệm.")
 
     left, right = st.columns([5, 7], gap="large")
     with left:
@@ -249,17 +316,10 @@ def main():
             st.video(str(run["annotated_path"]))
             json_download("Tải JSON nhận diện", run["document"], "roomsense.json")
     with right:
-        st.header("Nhiệt độ đề xuất")
-        profiles = run["profiles"] if run else []
-        estimates = aggregate_profiles(profiles) if profiles else None
-        meta = json.loads((PMV_DIR / "metadata.json").read_text(encoding="utf-8"))
-        config, override = pmv_inputs(meta, estimates)
-        if run:
-            report = show_result(run, profiles, estimates, config, override)
-            if report:
-                json_download("Tải kết quả nhiệt độ", report, "roomsense-pmv.json")
-        else:
-            st.info("Chọn video và bấm Phân tích video để nhận nhiệt độ mục tiêu.")
+        st.header("Nhiệt độ và mức cài điều hòa")
+        report = show_result(run)
+        if report:
+            json_download("Tải kết quả nhiệt độ", report, "roomsense-pmv.json")
 
 
 if __name__ == "__main__":
