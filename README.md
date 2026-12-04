@@ -1,16 +1,41 @@
 # RoomSense-ashrae
 
-## Giao diện Windows
+RoomSense phân tích video phòng để đếm người, nhận diện tư thế và trang phục. Dự án xuất MP4 có khung bao và JSON nhận diện. Giao diện Streamlit dùng JSON và thông số môi trường để tính nhiệt độ phòng mục tiêu và đề xuất mức cài điều hòa thử nghiệm.
+
+## Pipeline
+
+1. **Video → JSON và MP4.** PyAV/FFmpeg lấy mẫu video. YOLO26m-pose phát hiện người và điểm khớp. ByteTrack duy trì ID để đếm người và chọn khung đại diện. SigLIP 2 kết hợp hình ảnh với điểm khớp và chuyển động để xác định tư thế. SegFormer và FashionCLIP hỗ trợ nhận diện trang phục.
+2. **JSON → nhiệt độ phòng mục tiêu.** RoomSense quy đổi tư thế thành Met và trang phục thành Clo rồi lấy trung bình tại khung đại diện. PMVNet dùng trọng số `pmv_model.pt` của bộ ASHRAE v4 để dự đoán PMV trên lưới nhiệt độ cách nhau 0,5°C. Hệ thống chọn mức có PMV gần 0 nhất.
+3. **Mục tiêu PMV → mức cài điều hòa.** Mô hình `ac_mpc30m_full.pt` dùng mục tiêu PMV, số đo trong phòng và ngoài trời, giờ đo và mã hiện diện. Giao diện hiển thị mức cài để người vận hành thử nghiệm trong khoảng 18–28°C ở mốc 30 phút.
+
+[Báo cáo chi tiết từng bước](docs/bao-cao-pipeline-roomsense.md) · [Kết quả kiểm thử video](docs/ket-qua.md)
+
+## Bắt đầu trên Windows
+
+Cài Python 3.12, chọn kèm Tcl/Tk nếu dùng giao diện nhận diện trên Windows. Lần chạy đầu cần Internet để cài thư viện và tải mô hình thị giác.
+
+```powershell
+git clone https://github.com/xson214/RoomSense-ashrae.git
+cd RoomSense-ashrae
+```
+
+| Nhu cầu | Cách chạy |
+|---|---|
+| Nhận diện video, lấy MP4 và JSON | Nhấp đúp `RoomSense.bat`. |
+| Thử nhiệt độ mục tiêu PMV và mức cài MPC | Đặt tệp mô hình theo hướng dẫn bên dưới rồi nhấp đúp `RoomSense-PMV.bat`. |
+| Xử lý hàng loạt hoặc dùng nguồn RTSP | Chạy `python -m roomsense` trong môi trường dự án theo các ví dụ bên dưới. |
+
+## Giao diện nhận diện trên Windows
 
 Nhấp đúp **RoomSense.bat**, chọn video rồi bấm **Phân tích video**. Ứng dụng hiển thị khung hình đại diện với hộp nhận diện, số người tại peak và bảng tư thế, trang phục. Bấm **Mở video đã đánh dấu** để phát MP4 hoặc **Mở thư mục kết quả** để lấy cả JSON và MP4.
 
-Trên máy mới, cài Python 3.12 có Tcl/Tk rồi chạy file BAT. Lần đầu cần Internet để cài thư viện và tải trọng số đã kiểm SHA-256. Có thể chạy `RoomSense.bat --check` để kiểm tra cài đặt. Bản sao từ GitHub dùng video bạn chọn trên máy. Nếu đặt các file MP4 vào thư mục `video_test`, chúng cũng xuất hiện ở thanh bên. Mỗi lượt phân tích từ giao diện có thư mục riêng trong `out/studio`.
+Có thể chạy `.\RoomSense.bat --check` để chuẩn bị và kiểm tra cài đặt. Nếu đặt các file MP4 vào thư mục `video_test`, chúng cũng xuất hiện ở thanh bên. Mỗi lượt phân tích từ giao diện có thư mục riêng trong `out/studio`.
 
 RoomSense đọc video phòng, tìm số người đồng thời lớn nhất giữ ổn định và xuất một JSON cho mỗi cửa sổ. Mỗi người tại snapshot có khung bao, tư thế, phân bố tư thế trong cửa sổ và ba thuộc tính trang phục. Với mỗi video đầu vào, RoomSense cũng lưu một MP4 gồm toàn bộ khung hình và luồng âm thanh đầu tiên nếu có. Mọi xử lý diễn ra trên máy.
 
-## Chạy trên ba clip đã cung cấp
+## Chạy bằng dòng lệnh
 
-Từ thư mục dự án trong PowerShell, dùng môi trường và trọng số đã chuẩn bị.
+Từ thư mục dự án trong PowerShell, dùng môi trường và trọng số đã chuẩn bị. Các ví dụ bên dưới giả định video đã được đặt trong `video_test/`.
 
 ```powershell
 .\.venv\Scripts\python -s -m roomsense video_test
@@ -31,18 +56,38 @@ Lệnh thứ hai minh họa cách cung cấp giờ quay thực. Tệp thiếu me
 
 ## Thử nhiệt độ phòng từ video bằng Streamlit
 
-Nhấp đúp **RoomSense-PMV.bat** để chạy và mở giao diện trong trình duyệt. Lần đầu cần Internet nếu phải cài thư viện hoặc tải trọng số RoomSense. Giữ cửa sổ lệnh mở trong lúc dùng app. Nhấn **Ctrl+C** trong cửa sổ đó để dừng.
+### Chuẩn bị tệp mô hình
 
-Sau khi clone, chép `pmv_model.pt` và `preprocessor.joblib` từ bộ PMV đã được huấn luyện vào `artifacts_pmv/pmv/`. Nếu dùng MPC, chép thêm `ac_mpc30m_full.pt` và `scaler_mpc30m_full.pkl` vào `artifacts_pmv/`. Hãy dùng bộ trọng số và bộ chuẩn hóa đi cùng nhau. [Cấu trúc và hướng dẫn của bộ PMV + MPC](artifacts_pmv/README_PMV_MPC.md)
+Trình khởi chạy tự chuẩn bị mô hình thị giác. Các trọng số nhiệt và bộ chuẩn hóa cần được chép từ bộ PMV–MPC đã huấn luyện vào đúng vị trí. Dùng các cặp trọng số và bộ chuẩn hóa đi cùng nhau.
+
+```text
+artifacts_pmv/
+├── pmv/
+│   ├── metadata.json               # Siêu dữ liệu có sẵn trong repo
+│   ├── pmv_model.pt                # Trọng số cần cho PMV
+│   └── preprocessor.joblib         # Bộ tiền xử lý PMV
+├── ac_mpc30m_full.pt               # Trọng số cần cho nhánh MPC tùy chọn
+└── scaler_mpc30m_full.pkl          # Bộ chuẩn hóa MPC
+```
+
+[Hướng dẫn tệp mô hình và phiên bản bộ chuẩn hóa](artifacts_pmv/README_PMV_MPC.md)
+
+### Khởi chạy
+
+Nhấp đúp **RoomSense-PMV.bat** để mở giao diện trong trình duyệt. Dùng `.\RoomSense-PMV.bat --check` để kiểm tra thư viện, bộ tệp PMV và sự hiện diện của mô hình thị giác. Nếu dùng MPC, kiểm tra hai tệp MPC theo sơ đồ trên. Nhấn **Ctrl+C** trong cửa sổ lệnh để dừng.
 
 Nếu muốn chạy trực tiếp bằng PowerShell, dùng các lệnh sau từ thư mục gốc.
 
 ```powershell
-.\.venv\Scripts\python.exe -s -m pip install -r requirements-streamlit.txt
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -s -m pip install -r requirements.txt -r requirements-streamlit.txt
+.\.venv\Scripts\python.exe -s -m tools.fetch_models
 .\.venv\Scripts\python.exe -s -m streamlit run streamlit_app.py
 ```
 
-Mở `http://127.0.0.1:8501`. Chọn `videotest2.mp4` hoặc tải video lên rồi bấm **Phân tích video**. Một lần chạy tạo video có khung bao và JSON nhận diện tại `out/thermal/<mã lượt chạy>/`. Ứng dụng lấy những người ở khung đại diện trong JSON, ước lượng **Met** từ tư thế và **Clo** từ áo, quần/váy, giày dép. Mỗi người có trọng số như nhau khi lấy trung bình cho cả phòng.
+### Phân tích và lưu kết quả
+
+Mở `http://127.0.0.1:8501`. Tải video MP4, MOV, MKV, AVI hoặc WEBM lên rồi bấm **Phân tích video**. Nếu đã đặt clip vào `video_test/`, có thể chọn trực tiếp từ danh sách. Một lần chạy tạo video có khung bao và JSON nhận diện tại `out/thermal/<mã lượt chạy>/`. Ứng dụng lấy những người ở khung đại diện trong JSON, ước lượng **Met** từ tư thế và **Clo** từ áo, quần/váy, giày dép. Mỗi người có trọng số như nhau khi lấy trung bình cho cả phòng.
 
 Met tham chiếu lần lượt là 0,8 khi nằm nghỉ, 1,0 khi ngồi yên, 1,2 khi đứng thư giãn và 1,7 khi đi lại nhẹ. Bảng Clo là quy ước thử nghiệm dựa trên các nhóm trang phục nhận diện được. Khi thiếu nhãn, ứng dụng hiển thị giả định đã dùng cho từng người. Nhãn tư thế chưa rõ dùng 1,2 met. Áo, quần và giày chưa rõ lần lượt dùng mức của áo ngắn tay, quần dài và giày. Có thể nhập Met/Clo thủ công khi biết hoạt động thực tế hoặc người mặc nhiều lớp. [ASHRAE Handbook, Thermal Comfort](https://handbook.ashrae.org/handbooks/F25/IP/F25_Ch09/F25_Ch09_ip.aspx)
 
@@ -50,7 +95,13 @@ PMV dùng thêm khí hậu, mùa, kiểu làm mát, độ ẩm trong phòng và 
 
 **Mức cài điều hòa (MPC)** hiện cạnh nhiệt độ phòng mục tiêu. Trong mục **Mức cài điều hòa thử nghiệm**, nhập nhiệt độ phòng hiện tại, nhiệt độ và độ ẩm ngoài trời, rồi chọn mã hiện diện 0–3 theo log huấn luyện. MPC dùng lại độ ẩm phòng và nhiệt độ mục tiêu từ PMV. Có thể để trống giờ đo để dùng giờ Việt Nam hiện tại, hoặc bấm **Dùng thông số MPC mẫu** để thử với bộ số đo có sẵn. Khi đủ dữ liệu, ứng dụng hiển thị mức cài và ghi đầu vào, trạng thái, cảnh báo ngoại suy nếu có trong phần `mpc` của JSON tải xuống. Mức cài phục vụ thử nghiệm ở mốc 30 phút. [README của bộ PMV + MPC](artifacts_pmv/README_PMV_MPC.md)
 
-## Cài lại
+| Đầu ra | Nội dung |
+|---|---|
+| MP4 có chú thích | Khung bao, ID theo dõi, tư thế và nhãn trang phục. |
+| `roomsense.json` | Số người, khung đại diện, thông tin từng người và cảnh báo chất lượng nhận diện. |
+| `roomsense-pmv.json` | Met/Clo, điều kiện phòng, `pmv.target_room_temperature_c` và `mpc.experimental_ac_setpoint_c` khi đủ đầu vào MPC. |
+
+## Môi trường phát triển
 
 Môi trường đã chạy dùng Python 3.12.7, PyTorch 2.6.0 với CUDA 12.4 và torchvision 0.21.0. Trên máy mới, tạo venv rồi cài bộ PyTorch phù hợp với CPU hoặc GPU trước khi cài các gói còn lại.
 
@@ -73,7 +124,7 @@ Với tư thế, RoomSense kết hợp vị trí các khớp do YOLO xác địn
 - `peak_time` bắt đầu đoạn giữ mức peak, còn `snapshot_time` chỉ frame lấy danh sách người. Bộ đếm chỉ nhận track đủ tuổi, đủ keypoint tin cậy và nằm trong ROI. Cấu hình ROI theo pixel ở độ phân giải **gốc** của từng camera. ROI rỗng bao phủ cả frame.
 - Phân bố tư thế được tính theo thời gian track có mặt trong cửa sổ, bao gồm quan sát trước khi đủ tuổi đếm. Khi giữ một track vừa mất dấu, tư thế trong khoảng đó là `unknown`. Điểm tin cậy tổng hợp kết quả từ khớp, ảnh và các quan sát gần nhất.
 - Trang phục lấy phiếu theo track trong cửa sổ. Hòa phiếu lấy lớp xuất hiện trước trong taxonomy. Điểm cuối là điểm trung bình các phiếu cho lớp thắng nhân với tỷ trọng phiếu có trọng số của lớp đó. Ngưỡng mặc định là 0,5. Vùng luôn bị che hoặc dưới kích thước crop tối thiểu nhận `not_visible` và confidence `null`.
-- `quality.warnings` ghi sự cố quan sát như mất dấu tại snapshot, clip quá ngắn hoặc mất mẫu. Trạng thái `ok` cho biết luồng xử lý không phát hiện các sự cố đó. Độ chính xác đếm và nhận diện cần đối chiếu với nhãn thủ công. JSON được kiểm cả schema lẫn các ràng buộc ở mục 8.3 trước khi ghi.
+- `quality.warnings` ghi sự cố quan sát như mất dấu tại snapshot, clip quá ngắn hoặc mất mẫu. Trạng thái `ok` cho biết luồng xử lý không phát hiện các sự cố đó. Độ chính xác đếm và nhận diện cần đối chiếu với nhãn thủ công. Trước khi ghi, RoomSense kiểm tra [lược đồ JSON](roomsense/output.schema.json) và [các ràng buộc dữ liệu](roomsense/output.py).
 
 ## Kiểm thử
 
