@@ -101,6 +101,60 @@ PMV dùng thêm khí hậu, mùa, kiểu làm mát, độ ẩm trong phòng và 
 | `roomsense.json` | Số người, khung đại diện, thông tin từng người và cảnh báo chất lượng nhận diện. |
 | `roomsense-pmv.json` | Met/Clo, điều kiện phòng, `pmv.target_room_temperature_c` và `mpc.experimental_ac_setpoint_c` khi đủ đầu vào MPC. |
 
+## Lưu kết quả vào PostgreSQL
+
+Đặt `ROOMSENSE_DATABASE_URL` để lưu kết quả từ CLI, giao diện Windows và Streamlit vào bảng `roomsense.analysis_results`. Mỗi hàng tương ứng với một cửa sổ phân tích. Hai cột `recognition` và `thermal_result` lưu báo cáo đầy đủ bằng JSONB.
+
+Khi đã phân tích video, Streamlit lưu cả thông số đang hiển thị và kết quả hiện có vào cùng hàng. Mỗi lần đổi thông số sẽ cập nhật hàng đó. Các ô đã nhập được lưu cả khi PMV hoặc MPC chưa tính được. Giá trị chưa nhập và kết quả chưa có xuất hiện dưới dạng `NULL` khi truy vấn. MP4 và các tệp JSON vẫn được xuất như trước. Khi PostgreSQL gặp lỗi, Streamlit hiện cảnh báo, còn CLI và giao diện Windows ghi cảnh báo vào luồng lỗi hoặc nhật ký chạy.
+
+| View PostgreSQL | Dữ liệu truy vấn |
+|---|---|
+| `roomsense.dashboard_results` | Nguồn video, phòng, camera, số người, mốc lấy tư thế, cảnh báo nhận diện, khí hậu, mùa, kiểu làm mát, độ ẩm và vận tốc gió trong phòng, Met/Clo và nguồn của chúng, nhiệt độ phòng hiện tại, nhiệt độ và độ ẩm ngoài trời, mã hiện diện, giờ đo, khoảng nhiệt trung tính, kết quả và cảnh báo PMV–MPC. |
+| `roomsense.dashboard_people` | ID người theo từng lượt, tư thế, áo, quần/váy, giày dép, Met, Clo và các giả định đã dùng. Ghép hai view bằng `analysis_id`. |
+
+`measurement_time_vn` là giờ người dùng nhập. `mpc_hour_vn` là giờ Việt Nam dùng khi gọi mô hình MPC, lưu dưới dạng giờ thập phân. Ví dụ, 15:30 tương ứng với 15,5. Với bản ghi cũ, các view đọc thông số đã có trong JSONB.
+
+### PostgreSQL cục bộ với Docker
+
+Sau khi tạo môi trường Python theo hướng dẫn phía trên, mở Docker Desktop rồi chạy trong PowerShell ở thư mục dự án. Đặt mật khẩu khi tạo cơ sở dữ liệu lần đầu và dùng lại mật khẩu đó khi khởi động với volume đã có.
+
+```powershell
+$roomsensePassword = Read-Host 'Mật khẩu PostgreSQL cục bộ' -AsSecureString
+$env:ROOMSENSE_DB_PASSWORD = [System.Net.NetworkCredential]::new('', $roomsensePassword).Password
+$roomsensePasswordUri = [Uri]::EscapeDataString($env:ROOMSENSE_DB_PASSWORD)
+$env:ROOMSENSE_DATABASE_URL = "postgresql://roomsense:$($roomsensePasswordUri)@127.0.0.1:5432/roomsense"
+docker compose up -d --wait postgres
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m roomsense.database init
+.\RoomSense-PMV.bat
+```
+
+Với máy chủ PostgreSQL có sẵn, cài thư viện bằng lệnh `pip install` như trên rồi đặt `ROOMSENSE_DATABASE_URL` trỏ tới database dành cho RoomSense. Chạy `.\.venv\Scripts\python.exe -m roomsense.database init` bằng tài khoản có quyền tạo lược đồ. Nếu đã dùng phiên bản trước, chạy lại cùng lệnh để thêm hai view trên dữ liệu hiện có. Nếu tài khoản chạy ứng dụng tách riêng, cấp quyền `USAGE` trên lược đồ và `SELECT`, `INSERT`, `UPDATE` trên bảng. Cấp quyền `SELECT` trên các view cho tài khoản cần truy vấn. Khởi chạy ứng dụng từ cùng cửa sổ PowerShell để truyền biến kết nối.
+
+### Xem kết quả đã lưu
+
+Mở `psql` với `docker compose exec postgres psql -U roomsense -d roomsense` và chạy truy vấn sau.
+
+```sql
+SELECT analysis_id, source_name, peak_count, room_temperature_c, room_humidity_pct,
+       outdoor_temperature_c, outdoor_humidity_pct, met, clo, predicted_pmv,
+       target_room_temperature_c, experimental_ac_setpoint_c, mpc_status
+FROM roomsense.dashboard_results
+ORDER BY generated_at DESC
+LIMIT 20;
+```
+
+Thay `<analysis_id>` bằng mã từ truy vấn trên để xem thông số từng người.
+
+```sql
+SELECT person_id, pose, upper_garment, lower_garment, footwear, met, clo, assumptions
+FROM roomsense.dashboard_people
+WHERE analysis_id = '<analysis_id>'
+ORDER BY person_id;
+```
+
+Theo mặc định, RoomSense chỉ ghi tệp. Để quay lại chế độ này sau khi bật PostgreSQL, chạy `Remove-Item Env:ROOMSENSE_DATABASE_URL` rồi khởi động lại ứng dụng.
+
 ## Môi trường phát triển
 
 Môi trường đã chạy dùng Python 3.12.7, PyTorch 2.6.0 với CUDA 12.4 và torchvision 0.21.0. Trên máy mới, tạo venv rồi cài bộ PyTorch phù hợp với CPU hoặc GPU trước khi cài các gói còn lại.

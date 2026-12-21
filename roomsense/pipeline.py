@@ -1,4 +1,5 @@
 import os
+import sys
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -10,6 +11,7 @@ import cv2
 
 from .annotated import AnnotatedVideo, TrackOverlay, annotated_path, export_video
 from .attributes import GARMENT_PROMPTS, PROMPTS, Apparel, TrainedApparel, regions
+from .database import DatabaseError, configured_url, save_analysis
 from .garments import ParsedApparel
 from .output import Window, write_atomic
 from .posture_image import VisualPosture
@@ -106,15 +108,17 @@ class Pipeline:
             )
             with exporter as export:
                 events = file_samples(container, stream, fps, info, export=export)
-                files = self.consume(events, folder, origin, window_s, info, fps, export=export)
+                files = self.consume(events, folder, origin, window_s, info, fps, export=export, source_name=path.name)
             if not json_only:
                 print(video, flush=True)
             return files
 
     def consume(
-        self, events, folder, origin, window_s, info, fps, live=False, *, export: AnnotatedVideo | None = None
+        self, events, folder, origin, window_s, info, fps, live=False, *,
+        export: AnnotatedVideo | None = None, source_name: str | None = None,
     ):
         cfg = self.cfg
+        database_url = configured_url()
         window = Window(cfg, 0.0)
         files: list[Path] = []
         next_end = window_s if window_s else float("inf")
@@ -129,6 +133,11 @@ class Pipeline:
             )
             path = folder / f"{cfg.room_id}_{suffix}.json"
             write_atomic(doc, path)
+            if database_url is not None:
+                try:
+                    save_analysis(database_url, doc, source_name=source_name)
+                except DatabaseError as exc:
+                    print(f"{path.name} | {exc}", file=sys.stderr, flush=True)
             print(
                 f"{path} | frames={len(window.samples)} peak={doc['occupancy']['peak_count']} "
                 f"status={doc['quality']['status']}",

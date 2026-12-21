@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: roomsense
+      POSTGRES_USER: roomsense
+      POSTGRES_PASSWORD: "${ROOMSENSE_DB_PASSWORD:?Set ROOMSENSE_DB_PASSWORD before starting PostgreSQL}"
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - roomsense-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "roomsense", "-d", "roomsense"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  roomsense-db-data:

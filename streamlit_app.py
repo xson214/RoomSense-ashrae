@@ -1,6 +1,7 @@
 """Local video-to-PMV test bench."""
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from uuid import uuid4
 import streamlit as st
 
 from artifacts_pmv import ket_hop_pmv_mpc_ngoai_troi as thermal_model
+from roomsense.database import DATABASE_URL_ENV, DatabaseError, configured_url, save_analysis
 from roomsense.thermal import aggregate_profiles, estimate_people
 
 ROOT = Path(__file__).resolve().parent
@@ -74,9 +76,13 @@ def analyze_video(sample, uploaded):
             sys.executable, "-s", "-m", "roomsense", str(source),
             "--config", str(ROOT / "configs" / config), "--out", str(run_dir),
         ]
+        # Streamlit saves both results together under the original video name.
+        worker_env = os.environ.copy()
+        worker_env.pop(DATABASE_URL_ENV, None)
         with video_lock():
             process = subprocess.run(
-                cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+                cmd, cwd=ROOT, env=worker_env, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", check=False,
             )
         output = run_dir / source.stem
     if process.returncode:
@@ -120,7 +126,11 @@ def video_input():
                 with st.expander("Chi tiết lỗi"):
                     st.code(str(exc))
             else:
-                st.session_state.video_result = {"source_key": source_key, "name": name, **run}
+                st.session_state.video_result = {
+                    "source_key": source_key, "name": name,
+                    "source_mode": "sample" if sample is not None else "upload",
+                    **run,
+                }
     run = st.session_state.get("video_result")
     return run if run and run["source_key"] == source_key else None
 
@@ -163,7 +173,7 @@ def show_mpc(pmv, pmv_config, metric):
         missing = [path.name for path in (MPC_WEIGHTS, MPC_SCALER) if not path.is_file()]
         if missing:
             st.warning(f"Thêm tệp {', '.join(missing)} vào artifacts_pmv để tính mức cài.")
-            return None
+            return None, None
 
         st.button("Dùng thông số MPC mẫu", on_click=use_mpc_example)
         left, right = st.columns(2)
@@ -184,25 +194,31 @@ def show_mpc(pmv, pmv_config, metric):
             "Giờ đo tại Việt Nam", value=None, step=60, key="mpc_time",
             help="Để trống để dùng giờ Việt Nam hiện tại.",
         )
+        settings = {
+            "room_temp": room_temp, "outdoor_temp": outdoor_temp,
+            "outdoor_humid": outdoor_humid, "occupancy_level": occupancy,
+        }
+        dashboard_inputs = {
+            **settings,
+            "measured_time": measured_time.isoformat(timespec="minutes") if measured_time is not None else None,
+            "hour": None,
+        }
         if pmv is None:
             st.info("Phân tích video có người để lấy nhiệt độ mục tiêu cho MPC.")
-            return None
-        if None in (room_temp, outdoor_temp, outdoor_humid, occupancy):
+            return None, dashboard_inputs
+        if None in settings.values():
             st.info("Nhập nhiệt độ phòng, nhiệt độ và độ ẩm ngoài trời, sau đó chọn mã hiện diện để tính.")
-            return None
+            return None, dashboard_inputs
 
         hour = (measured_time.hour + measured_time.minute / 60
                 if measured_time is not None else thermal_model.current_hour_vietnam())
-        inputs = {
-            "room_temp": room_temp, "room_humid": pmv_config["room_humid"],
-            "outdoor_temp": outdoor_temp, "outdoor_humid": outdoor_humid,
-            "occupancy_level": occupancy, "hour": hour,
-        }
+        dashboard_inputs["hour"] = hour
+        inputs = {**settings, "room_humid": pmv_config["room_humid"], "hour": hour}
         try:
             diagnostic = thermal_model.get_mpc_setpoint(mpc_model(), inputs, pmv["target_room_temperature_c"])
         except (OSError, ValueError, RuntimeError) as exc:
             st.error(f"Không tính được mức cài thử nghiệm. {exc}")
-            return None
+            return None, dashboard_inputs
 
         metric.metric("Mức cài điều hòa (MPC)", f"{diagnostic['experimental_ac_setpoint_c']} °C")
         status = thermal_model.mpc_status(pmv, diagnostic)
@@ -219,12 +235,13 @@ def show_mpc(pmv, pmv_config, metric):
             f"Giờ dùng để tính {minutes // 60:02d}:{minutes % 60:02d} (UTC+7) · "
             f"Độ ẩm phòng {inputs['room_humid']:g}% · Kết quả để kiểm thử ở mốc 30 phút."
         )
-        return {
+        result = {
             **diagnostic, "inputs": inputs, "status": status,
             "forecast_horizon_minutes": thermal_model.MPC_HORIZON_MINUTES,
             "allowed_setpoint_range_c": list(thermal_model.MPC_SETPOINT_RANGE_C),
             "automatic_ir_control_allowed": False,
         }
+        return result, dashboard_inputs
 
 
 def show_result(run):
@@ -269,9 +286,9 @@ def show_result(run):
                 st.info(f"{missing}/{len(profiles)} người dùng giá trị thay thế cho tư thế hoặc trang phục chưa rõ.")
     elif run:
         st.info("Chưa có người được xác nhận trong khoảng đếm. Cần video có người để tính nhiệt độ theo Met và Clo.")
-    mpc = show_mpc(pmv, config, mpc_metric)
+    mpc, mpc_inputs = show_mpc(pmv, config, mpc_metric)
     if run is None:
-        return None
+        return None, mpc_inputs
     document = run["document"]
     if document["quality"]["warnings"]:
         st.caption("Cảnh báo RoomSense · " + ", ".join(document["quality"]["warnings"]))
@@ -289,19 +306,36 @@ def show_result(run):
             ], hide_index=True)
         else:
             st.caption("Chưa có người trong JSON.")
-    if pmv is None:
-        return None
-    return {
+    report = {
         "video": run["name"], "occupancy": document["occupancy"], "room_conditions": config,
-        "met_clo_source": "manual" if override else "video_estimate",
+        "met_clo_source": "manual" if override else "video_estimate" if estimates is not None else None,
         "video_estimates": estimates, "pmv": pmv, "profiles": profiles,
         "video_quality": document["quality"], "mpc": mpc,
     }
+    return report, mpc_inputs
 
 
 def json_download(label, document, filename):
     st.download_button(label, json.dumps(document, ensure_ascii=False, indent=2), filename,
                        mime="application/json", on_click="ignore")
+
+
+def save_database_result(run, report, mpc_inputs):
+    database_url = configured_url()
+    if database_url is None or run is None or report is None:
+        return
+
+    snapshot = {**report, "source_mode": run.get("source_mode"), "mpc_inputs": mpc_inputs}
+    if run.get("saved_dashboard") != snapshot:
+        try:
+            save_analysis(
+                database_url, run["document"], source_name=Path(run["name"]).name, thermal=snapshot,
+            )
+        except DatabaseError:
+            st.warning("Chưa lưu được vào PostgreSQL. Kiểm tra kết nối, quyền ghi và lược đồ roomsense.")
+            return
+        run["saved_dashboard"] = snapshot
+    st.caption("Đã lưu kết quả vào PostgreSQL.")
 
 
 def main():
@@ -317,9 +351,10 @@ def main():
             json_download("Tải JSON nhận diện", run["document"], "roomsense.json")
     with right:
         st.header("Nhiệt độ và mức cài điều hòa")
-        report = show_result(run)
-        if report:
+        report, mpc_inputs = show_result(run)
+        if report is not None and report["pmv"] is not None:
             json_download("Tải kết quả nhiệt độ", report, "roomsense-pmv.json")
+        save_database_result(run, report, mpc_inputs)
 
 
 if __name__ == "__main__":
