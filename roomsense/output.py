@@ -94,13 +94,39 @@ class Window:
         self.samples = []
         self.votes: dict = defaultdict(lambda: {group: Votes() for group in CLASSES})
         self.last_vote: dict = {}
+        self.track_calls: Counter = Counter()
         self.warnings: set[str] = set()
+        self.last_snapshot_t: float | None = None
 
-    def observe(self, t, track_id, predict):
-        if t - self.last_vote.get(track_id, float("-inf")) >= self.cfg.attributes.every_s - EPS:
-            for group, (label, conf) in predict().items():
-                self.votes[track_id][group].add(label, conf)
-            self.last_vote[track_id] = t
+    def needs_clothing(self, track_id, t, max_votes: int | None = None) -> bool:
+        if t - self.last_vote.get(track_id, float("-inf")) < self.cfg.attributes.every_s - EPS:
+            return False
+        limit = self.cfg.attributes.max_votes if max_votes is None else max_votes
+        if limit is None:
+            return True
+        calls = self.track_calls[track_id]
+        if calls < limit:
+            return True
+        if calls >= limit + 2:
+            return False
+        track_votes = self.votes[track_id]
+        seen_groups = [group for group in CLASSES if track_votes[group].seen > 0]
+        if not seen_groups:
+            return True
+        return not all(
+            track_votes[group].settled(CLASSES[group], self.cfg.attributes.min_conf, limit)
+            for group in seen_groups
+        )
+
+    def record_clothing(self, t, track_id, prediction):
+        for group, (label, conf) in prediction.items():
+            self.votes[track_id][group].add(label, conf)
+        self.last_vote[track_id] = t
+        self.track_calls[track_id] += 1
+
+    def observe(self, t, track_id, predict, max_votes: int | None = None):
+        if self.needs_clothing(track_id, t, max_votes=max_votes):
+            self.record_clothing(t, track_id, predict())
 
     def clothing(self, track_id):
         return {
@@ -137,8 +163,10 @@ class Window:
                 distribution[p.id][p.pose if p.visible else "unknown"] += dt
             for identity, label in s.provisional_poses.items():
                 distribution[identity][label] += dt
+        self.last_snapshot_t = None
         if peak.snapshot is not None:
             snap = samples[peak.snapshot - len(self.context)]
+            self.last_snapshot_t = snap.time
             snapshot_time = stamp(snap.time)
             chosen = sorted(snap.people, key=lambda p: (p.since, p.id))[: peak.count]
             for number, p in enumerate(chosen, 1):

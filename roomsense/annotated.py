@@ -42,6 +42,28 @@ def annotated_path(folder: Path, source: Path) -> Path:
     return folder / f"{source.stem}_annotated.mp4"
 
 
+def snapshot_path(folder: Path, source: Path) -> Path:
+    return folder / f"{source.stem}_snapshot.jpg"
+
+
+def save_snapshot_image(
+    path: Path,
+    image: np.ndarray,
+    visible: list[TrackOverlay],
+    model_name: str,
+    frame_index: int,
+    fps: float,
+) -> Path:
+    canvas = image.copy()
+    draw_overlay(canvas, visible, model_name, frame_index, fps)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ok, encoded = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    if not ok:
+        raise OSError(f"Failed to encode snapshot image: {path}")
+    path.write_bytes(encoded.tobytes())
+    return path
+
+
 @contextmanager
 def export_video(path, source, stream, fps, max_gap_s, model_name):
     path.parent.mkdir(parents=True, exist_ok=True)

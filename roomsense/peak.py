@@ -63,3 +63,59 @@ def find_peak(
                 warnings += ("snapshot_count_mismatch",)
             return PeakResult(k, -neg_begin, hold, snap, warnings)
     return PeakResult(warnings=warnings + (("snapshot_count_mismatch",) if skipped else ()))
+
+
+def select_coarse_window(
+    samples: list[tuple[float, int]],
+    duration_s: float,
+    window_s: float = 12.0,
+    *,
+    prefer_latest: bool = True,
+) -> tuple[float, float, float, int]:
+    """Select a focused analysis range [start, end] around the strongest stable occupancy peak."""
+    duration = max(0.0, float(duration_s))
+    span = min(max(1.0, float(window_s)), duration) if duration > 0 else 0.0
+    if not samples or duration <= span + EPS:
+        peak_t = samples[len(samples) // 2][0] if samples else 0.0
+        peak_n = max((c for _, c in samples), default=0)
+        return 0.0, duration, peak_t, peak_n
+
+    ts = [t for t, _ in samples]
+    counts = [c for _, c in samples]
+    n = len(counts)
+    smooth = [
+        median_low(counts[max(0, i - 1) : min(n, i + 2)])
+        for i in range(n)
+    ]
+    best_count = max(smooth)
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if smooth[i] < best_count:
+            i += 1
+            continue
+        left = i
+        while i < n and smooth[i] >= best_count:
+            i += 1
+        runs.append((left, i - 1))
+
+    # Prefer the longest contiguous plateau at peak occupancy; break ties toward
+    # the most recent plateau (better for upcoming 30-minute AC control) or earliest.
+    def run_key(run: tuple[int, int]) -> tuple[float, float]:
+        left, right = run
+        hold = ts[right] - ts[left]
+        recency = ts[right] if prefer_latest else -ts[left]
+        return (round(hold, 6), recency)
+
+    left, right = max(runs, key=run_key)
+    peak_t = (ts[left] + ts[right]) / 2.0
+    # Bias slightly before peak_t so tracks warm up past min_track_age_s before hitting peak.
+    start = peak_t - span * 0.45
+    end = start + span
+    if start < 0.0:
+        start = 0.0
+        end = min(duration, span)
+    elif end > duration:
+        end = duration
+        start = max(0.0, duration - span)
+    return round(start, 3), round(end, 3), round(peak_t, 3), int(best_count)

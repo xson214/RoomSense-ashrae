@@ -63,6 +63,32 @@ class Detector:
         for tracker in getattr(self.model.predictor, "trackers", []):
             tracker.reset()
 
+    def detect_coarse_batch(self, frames, *, imgsz: int = 640, conf: float = 0.2):
+        if not frames:
+            return []
+        results = self.model.predict(
+            frames,
+            imgsz=imgsz,
+            conf=conf,
+            device=self.device,
+            verbose=False,
+            save=False,
+            classes=[0],
+            **self.cfg.pose_nms_options(),
+        )
+        batches: list[list[Detection]] = []
+        for r in results:
+            if r.boxes is None or len(r.boxes) == 0:
+                batches.append([])
+                continue
+            boxes = r.boxes.cpu()
+            points = r.keypoints.data.cpu().numpy()
+            batches.append([
+                Detection(idx, tuple(b), float(c), p)
+                for idx, (b, c, p) in enumerate(zip(boxes.xyxy.tolist(), boxes.conf.tolist(), points))
+            ])
+        return batches
+
     def detect(self, frame):
         r = self.model.track(
             frame,

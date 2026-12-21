@@ -96,6 +96,14 @@ class Votes:
         confidence *= self.weights[label] / total if total else 0.0
         return {"label": label if confidence >= min_conf else "unknown", "confidence": round(confidence, 3)}
 
+    def settled(self, labels, min_conf: float, max_votes: int | None) -> bool:
+        if max_votes is None or self.seen < max_votes:
+            return False
+        if sum(self.n.values()) >= max_votes:
+            res = self.result(labels, min_conf)
+            return res["label"] != "unknown" or self.seen >= max_votes + 2
+        return self.seen >= max_votes + 2
+
 
 class Apparel:
     def __init__(self, path, device, prompts=PROMPTS):
@@ -104,6 +112,7 @@ class Apparel:
 
         self.device = device
         self.model = CLIPModel.from_pretrained(path, local_files_only=True).to(device).eval()
+        self.dtype = torch.float32
         self.processor = CLIPImageProcessor.from_pretrained(path, local_files_only=True)
         tokenizer = PreTrainedTokenizerFast(
             tokenizer_file=str(path / "tokenizer.json"), pad_token="<|endoftext|>"
@@ -114,24 +123,45 @@ class Apparel:
             features = self.model.get_text_features(
                 input_ids=tokens.input_ids, attention_mask=tokens.attention_mask
             )
-            self.text = torch.nn.functional.normalize(features.pooler_output)
-            self.scale = self.model.logit_scale.exp()
+            self.text = torch.nn.functional.normalize(features.pooler_output.float())
+            self.scale = self.model.logit_scale.exp().float()
+        if torch.device(device).type == "cuda":
+            self.model.vision_model.half()
+            self.model.visual_projection.half()
+            self.dtype = torch.float16
 
     def predict(self, crops):
+        return self.predict_batch([crops])[0]
+
+    def predict_batch(self, crops_list):
         import torch
 
-        groups = [group for group in CLASSES if crops[group] is not None]
-        results: dict[str, tuple[str, float | None]] = dict.fromkeys(CLASSES, ("not_visible", None))
-        if groups:
-            images = [crops[group][:, :, ::-1].copy() for group in groups]
-            pixels = self.processor(images=images, return_tensors="pt").pixel_values.to(self.device)
+        if not crops_list:
+            return []
+        results: list[dict[str, tuple[str, float | None]]] = [
+            dict.fromkeys(CLASSES, ("not_visible", None)) for _ in crops_list
+        ]
+        entries = [
+            (idx, group, crops[group][:, :, ::-1].copy())
+            for idx, crops in enumerate(crops_list)
+            for group in CLASSES
+            if crops[group] is not None
+        ]
+        if entries:
+            images = [img for _, _, img in entries]
+            pixels = self.processor(images=images, return_tensors="pt").pixel_values.to(
+                self.device, dtype=self.dtype
+            )
+            class_names = list(CLASSES)
             with torch.inference_mode():
                 features = self.model.get_image_features(pixel_values=pixels)
-                scores = torch.nn.functional.normalize(features.pooler_output) @ self.text.T * self.scale
-                for row, group in enumerate(groups):
-                    start = list(CLASSES).index(group) * 3
+                scores = (
+                    torch.nn.functional.normalize(features.pooler_output.float()) @ self.text.T * self.scale
+                )
+                for row, (idx, group, _) in enumerate(entries):
+                    start = class_names.index(group) * 3
                     confidence, index = scores[row, start : start + 3].softmax(0).max(0)
-                    results[group] = (CLASSES[group][int(index)], float(confidence))
+                    results[idx][group] = (CLASSES[group][int(index)], float(confidence))
         return results
 
 

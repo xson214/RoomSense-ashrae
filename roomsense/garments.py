@@ -119,42 +119,82 @@ class ParsedApparel:
 
         self.model = SegformerForSemanticSegmentation.from_pretrained(path, local_files_only=True)
         self.model.to(device).eval()
+        self.dtype = torch.float32
+        self.batch_size = 4
+        if torch.device(device).type == "cuda":
+            self.model.half()
+            self.dtype = torch.float16
+            total_gb = torch.cuda.get_device_properties(device).total_memory / (1024**3)
+            self.batch_size = 4 if total_gb <= 6.0 else 8
         self.processor = SegformerImageProcessor.from_pretrained(path, local_files_only=True)
         self.device = device
         self.classifier = classifier
         self.torch = torch
 
     def predict_person(self, image, detection, threshold, cfg):
+        return self.predict_batch(image, [detection], threshold, cfg)[0]
+
+    def predict_batch(self, image, detections, threshold, cfg, batch_size=None):
+        if not detections:
+            return []
+        chunk_size = self.batch_size if batch_size is None else batch_size
         h, w = image.shape[:2]
-        x1, y1, x2, y2 = detection.box
-        left, top = max(0, int(np.floor(x1))), max(0, int(np.floor(y1)))
-        right, bottom = min(w, int(np.ceil(x2))), min(h, int(np.ceil(y2)))
-        if min(right - left, bottom - top) < 16:
-            return dict.fromkeys(CLASSES, HIDDEN)
-        rgb = image[top:bottom, left:right, ::-1].copy()
-        inputs = self.processor(images=rgb, return_tensors="pt")
-        with self.torch.inference_mode():
-            logits = self.model(inputs.pixel_values.to(self.device)).logits[0]
-            prob = logits.softmax(0).permute(1, 2, 0).contiguous().cpu().numpy()
-        parsed = GarmentMap(prob, detection.points, (left, top, right, bottom), threshold)
-        crops = {"upper": parsed.upper_crop(rgb), "lower": None, "footwear": None}
-        best_support, shoe_support = 0.0, 0.0
-        for foot_crop, knee, ankle in foot_regions(image, detection, cfg, threshold):
-            # A desk edge or the bottom of a clipped box can also yield a plausible ankle.
-            end = parsed.sample(knee, ankle, 0.97, 1.13)
-            if end is None:
+        results: list[dict[str, tuple[str, float | None]]] = [
+            dict.fromkeys(CLASSES, HIDDEN) for _ in detections
+        ]
+        valid = []
+        for idx, detection in enumerate(detections):
+            x1, y1, x2, y2 = detection.box
+            left, top = max(0, int(np.floor(x1))), max(0, int(np.floor(y1)))
+            right, bottom = min(w, int(np.ceil(x2))), min(h, int(np.ceil(y2)))
+            if min(right - left, bottom - top) < 16:
                 continue
-            shoe, leg = end[9] + end[10], end[12] + end[13]
-            support = max(shoe, leg)
-            if support >= 0.55 and support > best_support:
-                crops["footwear"] = foot_crop
-                best_support, shoe_support = support, shoe
-        appearance = self.classifier.predict(crops)
-        feet = appearance["footwear"]
-        if feet[0] == "barefoot_socks" and shoe_support >= 0.65:
-            feet = UNCERTAIN
-        return {"upper": sleeve_consensus(parsed.sleeves(), appearance["upper"]),
-                "lower": parsed.lower(), "footwear": feet}
+            rgb = image[top:bottom, left:right, ::-1].copy()
+            valid.append((idx, detection, (left, top, right, bottom), rgb))
+        if not valid:
+            return results
+
+        parsed_entries = []
+        crops_list = []
+        for start in range(0, len(valid), chunk_size):
+            chunk = valid[start : start + chunk_size]
+            inputs = self.processor(images=[item[3] for item in chunk], return_tensors="pt")
+            with self.torch.inference_mode():
+                pixels = inputs.pixel_values.to(self.device, dtype=self.dtype)
+                logits = self.model(pixels).logits.float()
+                probs = logits.softmax(1).permute(0, 2, 3, 1).contiguous().cpu().numpy()
+            for (idx, detection, bounds, rgb), prob in zip(chunk, probs):
+                parsed = GarmentMap(prob, detection.points, bounds, threshold)
+                crops = {"upper": parsed.upper_crop(rgb), "lower": None, "footwear": None}
+                best_support, shoe_support = 0.0, 0.0
+                for foot_crop, knee, ankle in foot_regions(image, detection, cfg, threshold):
+                    # A desk edge or the bottom of a clipped box can also yield a plausible ankle.
+                    end = parsed.sample(knee, ankle, 0.97, 1.13)
+                    if end is None:
+                        continue
+                    shoe, leg = end[9] + end[10], end[12] + end[13]
+                    support = max(shoe, leg)
+                    if support >= 0.55 and support > best_support:
+                        crops["footwear"] = foot_crop
+                        best_support, shoe_support = support, shoe
+                parsed_entries.append((idx, parsed, shoe_support))
+                crops_list.append(crops)
+
+        if hasattr(self.classifier, "predict_batch"):
+            appearances = self.classifier.predict_batch(crops_list)
+        else:
+            appearances = [self.classifier.predict(crops) for crops in crops_list]
+
+        for (idx, parsed, shoe_support), appearance in zip(parsed_entries, appearances):
+            feet = appearance["footwear"]
+            if feet[0] == "barefoot_socks" and shoe_support >= 0.65:
+                feet = UNCERTAIN
+            results[idx] = {
+                "upper": sleeve_consensus(parsed.sleeves(), appearance["upper"]),
+                "lower": parsed.lower(),
+                "footwear": feet,
+            }
+        return results
 
 
 def sleeve_consensus(coverage, appearance):

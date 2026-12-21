@@ -64,6 +64,7 @@ class Attributes(Settings):
     margin: NonNegativeFloat
     foot_scale: PositiveFloat
     min_crop_px: Sizes
+    max_votes: PositiveInt | None = None
 
 
 class Quality(Settings):
